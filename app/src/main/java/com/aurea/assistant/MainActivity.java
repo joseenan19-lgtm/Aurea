@@ -1,220 +1,341 @@
 
 package com.aurea.assistant;
 
-import android.app.Activity;
-import android.os.Bundle;
-import android.content.Intent;
-import android.provider.Settings;
-import android.provider.MediaStore;
-import android.speech.RecognizerIntent;
-import android.speech.tts.TextToSpeech;
+import android.app.*;
+import android.os.*;
+import android.content.*;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
 import android.view.Gravity;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.Button;
-import android.widget.Toast;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
 
-import java.util.ArrayList;
-import java.util.Locale;
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import org.json.*;
+import java.net.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
 
-    private TextToSpeech voz;
-    private TextView status;
-    private boolean vozPronta = false;
+    private TextView chat, status;
+    private EditText input;
+    private TextToSpeech voice;
+    private boolean voiceReady = false;
+    private final ExecutorService executor =
+            Executors.newSingleThreadExecutor();
+    private final JSONArray history = new JSONArray();
+
+    private static final String MODEL = "gemini-3.8-flash";
+    private static final String PREFS = "aurea_settings";
+
+    private String apiKey() {
+        return getSharedPreferences(PREFS, 0)
+                .getString("api_key", "");
+    }
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(35, 35, 35, 35);
-        layout.setBackgroundColor(Color.rgb(250, 248, 255));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(1);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(24, 24, 24, 24);
+        root.setBackgroundColor(Color.rgb(17, 10, 30));
 
         TextView logo = new TextView(this);
-        logo.setText("AUREA");
-        logo.setTextSize(42);
+        logo.setText("✦ AUREA");
+        logo.setTextSize(34);
         logo.setTypeface(null, Typeface.BOLD);
-        logo.setTextColor(Color.rgb(112, 65, 180));
+        logo.setTextColor(Color.rgb(190, 145, 255));
         logo.setGravity(Gravity.CENTER);
 
-        TextView subtitulo = new TextView(this);
-        subtitulo.setText("Sua assistente pessoal");
-        subtitulo.setTextSize(17);
-        subtitulo.setTextColor(Color.DKGRAY);
-        subtitulo.setGravity(Gravity.CENTER);
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Sua inteligência artificial pessoal");
+        subtitle.setTextColor(Color.WHITE);
+        subtitle.setGravity(Gravity.CENTER);
+
+        TextView orb = new TextView(this);
+        orb.setText("✧");
+        orb.setTextSize(85);
+        orb.setTextColor(Color.rgb(180, 100, 255));
+        orb.setGravity(Gravity.CENTER);
 
         status = new TextView(this);
-        status.setText("\nEstou pronta para você.");
-        status.setTextSize(16);
-        status.setTextColor(Color.rgb(90, 70, 120));
+        status.setText("Estou pronta para conversar.");
+        status.setTextColor(Color.LTGRAY);
         status.setGravity(Gravity.CENTER);
 
-        Button microfone = new Button(this);
-        microfone.setText("🎙 FALAR COM A AUREA");
-        microfone.setTextSize(16);
-        microfone.setTextColor(Color.WHITE);
+        chat = new TextView(this);
+        chat.setTextColor(Color.WHITE);
+        chat.setTextSize(16);
+        chat.setPadding(12, 12, 12, 12);
+        chat.setText("AUREA: Olá! Que bom ter você aqui. 💜\n\n");
 
-        GradientDrawable fundo = new GradientDrawable();
-        fundo.setColor(Color.rgb(112, 65, 180));
-        fundo.setCornerRadius(50);
-        microfone.setBackground(fundo);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(chat);
 
-        layout.addView(logo);
-        layout.addView(subtitulo);
-        layout.addView(status);
-        layout.addView(microfone);
+        input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Converse comigo...");
+        input.setHintTextColor(Color.LTGRAY);
+        input.setTextColor(Color.WHITE);
+        input.setPadding(15, 10, 15, 10);
+        input.setBackgroundColor(Color.rgb(55, 35, 75));
 
-        setContentView(layout);
+        Button send = new Button(this);
+        send.setText("ENVIAR");
+        send.setOnClickListener(v -> sendMessage());
 
-        voz = new TextToSpeech(this, resultado -> {
-            if (resultado == TextToSpeech.SUCCESS) {
-                int idioma = voz.setLanguage(
-                    new Locale("pt", "BR")
-                );
+        Button mic = new Button(this);
+        mic.setText("🎙 FALAR");
+        mic.setOnClickListener(v -> listen());
 
-                vozPronta = idioma != TextToSpeech.LANG_MISSING_DATA
-                    && idioma != TextToSpeech.LANG_NOT_SUPPORTED;
+        Button settings = new Button(this);
+        settings.setText("⚙ CONFIGURAR IA");
+        settings.setOnClickListener(v -> configure());
 
-                if (vozPronta) {
-                    falar("Olá! Eu sou a AUREA. Como posso ajudar?");
-                }
+        root.addView(logo);
+        root.addView(subtitle);
+        root.addView(orb, new LinearLayout.LayoutParams(-1, 140));
+        root.addView(status);
+        root.addView(scroll,
+                new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(input);
+        root.addView(send);
+        root.addView(mic);
+        root.addView(settings);
+
+        setContentView(root);
+
+        voice = new TextToSpeech(this, result -> {
+            if (result == TextToSpeech.SUCCESS) {
+                int r = voice.setLanguage(new Locale("pt", "BR"));
+                voiceReady = r != TextToSpeech.LANG_MISSING_DATA
+                        && r != TextToSpeech.LANG_NOT_SUPPORTED;
             }
         });
 
-        microfone.setOnClickListener(v -> ouvir());
-    }
-
-    private void falar(String mensagem) {
-        if (vozPronta) {
-            voz.speak(
-                mensagem,
-                TextToSpeech.QUEUE_FLUSH,
-                null,
-                "AUREA"
-            );
+        if (apiKey().isEmpty()) {
+            status.setText("Configure sua inteligência artificial.");
         }
     }
 
-    private void ouvir() {
+    private void configure() {
+        EditText key = new EditText(this);
+        key.setSingleLine(true);
+        key.setHint("Cole sua chave da API");
+        key.setInputType(129);
+        key.setText(apiKey());
+
+        new AlertDialog.Builder(this)
+                .setTitle("Conectar o cérebro da AUREA")
+                .setMessage("A chave será salva somente neste aparelho.")
+                .setView(key)
+                .setPositiveButton("SALVAR", (d, w) -> {
+                    getSharedPreferences(PREFS, 0)
+                            .edit()
+                            .putString("api_key",
+                                    key.getText().toString().trim())
+                            .apply();
+                    status.setText("Configuração salva.");
+                    speak("Estou pronta para conversar.");
+                })
+                .setNeutralButton("CRIAR CHAVE", (d, w) -> {
+                    Intent i = new Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse(
+                                    "https://aistudio.google.com/app/apikey"));
+                    startActivity(i);
+                })
+                .setNegativeButton("CANCELAR", null)
+                .show();
+    }
+
+    private void sendMessage() {
+        String message = input.getText().toString().trim();
+        if (message.isEmpty()) return;
+
+        if (apiKey().isEmpty()) {
+            configure();
+            return;
+        }
+
+        chat.append("VOCÊ: " + message + "\n\n");
+        input.setText("");
+        status.setText("AUREA está pensando...");
+
+        ((InputMethodManager) getSystemService(
+                INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(input.getWindowToken(), 0);
+
+        executor.execute(() -> {
+            try {
+                String answer = askAI(message);
+
+                runOnUiThread(() -> {
+                    chat.append("AUREA: " + answer + "\n\n");
+                    status.setText("Estou ouvindo você.");
+                    speak(answer);
+                });
+
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    status.setText("Falha na conexão.");
+                    chat.append("AUREA: Não consegui conectar. "
+                            + "Confira sua internet e sua chave.\n\n");
+                });
+            }
+        });
+    }
+
+    private String askAI(String message) throws Exception {
+
+        history.put(new JSONObject()
+                .put("role", "user")
+                .put("parts", new JSONArray().put(
+                        new JSONObject().put("text", message))));
+
+        JSONObject body = new JSONObject();
+
+        body.put("systemInstruction",
+                new JSONObject().put("parts",
+                        new JSONArray().put(new JSONObject().put(
+                                "text",
+                                "Você é AUREA, uma inteligência artificial "
+                                + "pessoal feminina. Sua personalidade é "
+                                + "inteligente, natural, elegante e "
+                                + "levemente descontraída. Fale em "
+                                + "português brasileiro. Entenda o contexto "
+                                + "e mantenha uma conversa natural. "
+                                + "Nunca diga que executou ações que "
+                                + "não realizou."))));
+
+        body.put("contents", history);
+        body.put("generationConfig",
+                new JSONObject().put("maxOutputTokens", 900));
+
+        URL url = new URL(
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                + MODEL + ":generateContent");
+
+        HttpURLConnection connection =
+                (HttpURLConnection) url.openConnection();
+
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(45000);
+        connection.setDoOutput(true);
+
+        connection.setRequestProperty(
+                "Content-Type", "application/json");
+        connection.setRequestProperty(
+                "x-goog-api-key", apiKey());
+
+        OutputStream out = connection.getOutputStream();
+        out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        out.close();
+
+        int code = connection.getResponseCode();
+
+        InputStream stream = code >= 200 && code < 300
+                ? connection.getInputStream()
+                : connection.getErrorStream();
+
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(stream, StandardCharsets.UTF_8));
+
+        StringBuilder response = new StringBuilder();
+        String line;
+
+        while ((line = reader.readLine()) != null) {
+            response.append(line);
+        }
+
+        reader.close();
+        connection.disconnect();
+
+        JSONObject json = new JSONObject(response.toString());
+
+        if (code < 200 || code >= 300) {
+            throw new Exception("Erro da API: " + code);
+        }
+
+        JSONArray candidates = json.getJSONArray("candidates");
+        JSONArray parts = candidates.getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts");
+
+        String answer = parts.getJSONObject(0).getString("text");
+
+        history.put(new JSONObject()
+                .put("role", "model")
+                .put("parts", new JSONArray().put(
+                        new JSONObject().put("text", answer))));
+
+        return answer;
+    }
+
+    private void listen() {
         Intent intent = new Intent(
-            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-        );
+                RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
 
         intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-        );
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
 
         intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE,
-            "pt-BR"
-        );
+                RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
 
         intent.putExtra(
-            RecognizerIntent.EXTRA_PROMPT,
-            "Estou ouvindo..."
-        );
+                RecognizerIntent.EXTRA_PROMPT,
+                "AUREA está ouvindo...");
 
         try {
             startActivityForResult(intent, 100);
-            status.setText("Estou ouvindo você...");
         } catch (Exception e) {
-            falar("Não encontrei um serviço de reconhecimento de voz.");
-            status.setText("Reconhecimento de voz indisponível.");
+            status.setText("Microfone indisponível.");
         }
     }
 
     @Override
     protected void onActivityResult(
-        int requestCode,
-        int resultCode,
-        Intent data
-    ) {
+            int requestCode, int resultCode, Intent data) {
+
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == 100 && resultCode == RESULT_OK
-            && data != null) {
+                && data != null) {
 
-            ArrayList<String> resultados =
-                data.getStringArrayListExtra(
-                    RecognizerIntent.EXTRA_RESULTS
-                );
+            ArrayList<String> results =
+                    data.getStringArrayListExtra(
+                            RecognizerIntent.EXTRA_RESULTS);
 
-            if (resultados != null && !resultados.isEmpty()) {
-                executarComando(resultados.get(0).toLowerCase());
+            if (results != null && !results.isEmpty()) {
+                input.setText(results.get(0));
+                sendMessage();
             }
         }
     }
 
-    private void executarComando(String comando) {
-
-        status.setText("Você disse: " + comando);
-
-        if (comando.contains("olá")
-            || comando.contains("oi aurea")) {
-
-            falar("Olá! Que bom falar com você.");
-
-        } else if (comando.contains("horas")) {
-
-            String hora = new SimpleDateFormat(
-                "HH:mm",
-                Locale.getDefault()
-            ).format(new Date());
-
-            falar("Agora são " + hora);
-
-        } else if (comando.contains("configurações")) {
-
-            falar("Abrindo configurações.");
-            startActivity(new Intent(Settings.ACTION_SETTINGS));
-
-        } else if (comando.contains("câmera")
-            || comando.contains("camera")) {
-
-            falar("Abrindo câmera.");
-            try {
-                startActivity(
-                    new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-                );
-            } catch (Exception e) {
-                falar("Não consegui abrir a câmera.");
-            }
-
-        } else if (comando.contains("navegador")
-            || comando.contains("internet")) {
-
-            falar("Abrindo a internet.");
-            Intent navegador = new Intent(
-                Intent.ACTION_VIEW,
-                android.net.Uri.parse("https://www.google.com")
-            );
-            startActivity(navegador);
-
-        } else if (comando.contains("seu nome")) {
-
-            falar("Meu nome é AUREA. Sou sua assistente pessoal.");
-
-        } else {
-
-            falar("Ainda estou aprendendo esse comando.");
+    private void speak(String message) {
+        if (voiceReady) {
+            voice.speak(message,
+                    TextToSpeech.QUEUE_FLUSH, null, "AUREA");
         }
     }
 
     @Override
     protected void onDestroy() {
-        if (voz != null) {
-            voz.stop();
-            voz.shutdown();
+        if (voice != null) {
+            voice.stop();
+            voice.shutdown();
         }
+        executor.shutdownNow();
         super.onDestroy();
     }
 }
